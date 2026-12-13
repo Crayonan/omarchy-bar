@@ -1220,6 +1220,14 @@ Item {
     }
   }
 
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      // Quickshell does not refresh the toplevel snapshot on fullscreen events.
+      if (event && event.name === "fullscreen") Hyprland.refreshToplevels()
+    }
+  }
+
   Variants {
     model: Quickshell.screens
 
@@ -1261,12 +1269,21 @@ Item {
   component BarPanel: PanelWindow {
     id: barWindow
 
-    // Hiding parks the bar just past its screen edge instead of unmapping it.
-    // Unmapping frees the layer surface and the whole scene graph, so every
-    // reveal has to rebuild them — new surface, re-shaped glyphs, re-uploaded
-    // textures — which measures ~150ms against ~20ms to tear down. Parking
-    // keeps the surface alive, so showing is only a margin change.
-    visible: !remapGuard.remapping
+    readonly property bool underFullscreen: {
+      var monitor = screen ? Hyprland.monitorFor(screen) : null
+      var workspace = monitor ? monitor.activeWorkspace : null
+      if (!workspace) return false
+
+      return Hyprland.toplevels.values.some(function(toplevel) {
+        // Hyprland mode 1 is maximized. Modes 2 and 3 have the fullscreen bit set.
+        return toplevel.workspace === workspace && toplevel.lastIpcObject
+          && (Number(toplevel.lastIpcObject.fullscreen) & 2) !== 0
+      })
+    }
+
+    // The manual toggle parks the bar for a quick reveal. During fullscreen,
+    // unmap the layer so it cannot intercept clicks meant for the application.
+    visible: !remapGuard.remapping && !underFullscreen
     exclusionMode: root.barHidden ? ExclusionMode.Ignore : ExclusionMode.Auto
 
     ScreenMoveRemap {
@@ -1313,7 +1330,7 @@ Item {
     PopupWindow {
       id: tooltipWindow
 
-      visible: root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
+      visible: !barWindow.underFullscreen && root.tooltipShown && root.tooltipTarget !== null && root.tooltipText !== "" && root.targetBelongsToWindow(root.tooltipTarget, barWindow)
       color: "transparent"
       implicitWidth: Math.ceil(tooltipBubble.implicitWidth)
       implicitHeight: Math.ceil(tooltipBubble.implicitHeight)
